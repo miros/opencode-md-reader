@@ -148,6 +148,7 @@ export function Viewer(props: { context: Plugin.Context; initial: Document; clos
       { bind: "pagedown", run: () => scroll.scrollBy(1, "viewport") },
       { bind: "/", run: toggleWidth },
       { bind: "o", run: () => run(openCurrentFile) },
+      { bind: "q", run: props.close },
       { bind: "escape", run: props.close },
     ],
   }))
@@ -174,7 +175,7 @@ export function Viewer(props: { context: Plugin.Context; initial: Document; clos
       <text fg={theme.text.muted}>PgUp/PgDn page</text>
       <text fg={theme.text.muted}>/ width ({width()}%)</text>
       <text fg={theme.text.muted}>o open</text>
-      <text fg={theme.text.muted}>Esc close</text>
+      <text fg={theme.text.muted}>q/Esc close</text>
       <box flexGrow={1} minWidth={4} alignItems="flex-end">
         <text fg={theme.text.muted}>{percent()}%</text>
       </box>

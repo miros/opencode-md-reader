@@ -100,6 +100,14 @@ test("opens a local file and returns to the session without submitting a prompt"
   expect(app.current()).toEqual(route)
 })
 
+test("q closes the viewer and returns to the session", async () => {
+  const route = { type: "session", sessionID: "test" } as const
+  const app = await setup("Document", route)
+  const view = await app.open("my file.md")
+  await view.key("q")
+  expect(app.current()).toEqual(route)
+})
+
 test("opens an @ file mention with spaces without showing the picker or submitting a prompt", async () => {
   const app = await setup("# Selected document")
   const view = await app.open("@my file.md ")
@@ -151,8 +159,8 @@ test("keeps the viewer open when the default app fails to open the file", async 
 test("shows scrolling, width, open and close shortcuts in the footer", async () => {
   const app = await setup("[Open](other.md)")
   const view = await app.open("my file.md")
-  expect(view.bindings.sort()).toEqual(["/", "down", "escape", "o", "pagedown", "pageup", "up"])
-  expect(view.captureCharFrame().trim().split("\n").at(-1)).toContain("↑/↓ scroll   PgUp/PgDn page   / width (80%)   o open   Esc close")
+  expect(view.bindings.sort()).toEqual(["/", "down", "escape", "o", "pagedown", "pageup", "q", "up"])
+  expect(view.captureCharFrame().trim().split("\n").at(-1)).toContain("↑/↓ scroll   PgUp/PgDn page   / width (80%)   o open   q/Esc close")
 })
 
 test("scroll progress updates at the right edge of the footer", async () => {
