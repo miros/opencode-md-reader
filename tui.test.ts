@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import type { Plugin } from "@opencode/plugin/tui"
 import type { Destination, KeymapCommand, KeymapLayer, Page, Route } from "@opencode/plugin/tui/context"
-import { RGBA } from "@opentui/core"
+import { createMarkdownCodeBlockRenderer, MarkdownRenderable, type MarkdownCodeBlockRenderer, RGBA, SyntaxStyle } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
 import { createStore, produce } from "solid-js/store"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -31,11 +31,18 @@ async function setup(content: string, route: Route = { type: "home" }) {
   let page!: Page
   let destination: Destination = route
   const commands: KeymapCommand[] = []
+  const blocks = new Map<string, MarkdownCodeBlockRenderer>()
   const select = mock(async () => "my file.md")
   const toast = mock((_input: { message: string }) => {})
   const saved = new Map<string, { width: number }>()
   const context = {
     theme, location: { directory },
+    markdown: {
+      registerCodeBlockRenderer(language: string, render: MarkdownCodeBlockRenderer) {
+        blocks.set(language, render)
+        return () => blocks.delete(language)
+      },
+    },
     storage: {
       store(key: string, { initial }: { initial: { width: number } }) {
         const [settings, setSettings] = createStore(saved.get(key) ?? initial)
@@ -62,6 +69,9 @@ async function setup(content: string, route: Route = { type: "home" }) {
 
   async function open(input?: string) {
     await commands.find(c => c.slash?.name === "md" && c.slash.arguments)!.run(input)
+    return renderViewer()
+  }
+  async function renderViewer() {
     if (destination.type !== "plugin") throw new Error("Viewer did not open")
     const data = destination.data
     const firstCommand = commands.length
@@ -88,7 +98,24 @@ async function setup(content: string, route: Route = { type: "home" }) {
     }
     return { ...view, bindings, key, click }
   }
-  return { directory, write, open, select, toast, current: () => destination }
+  async function message(target: string) {
+    const chat = await testRender(() => null, { width: 80, height: 10 })
+    const { renderer } = chat
+    Object.assign(context, { renderer })
+    const syntaxStyle = SyntaxStyle.create(renderer.nativeScene)
+    cleanup.push(async () => {
+      await chat.dispose()
+      syntaxStyle.destroy()
+    })
+    renderer.root.add(new MarkdownRenderable(renderer, {
+      syntaxStyle,
+      content: `\`\`\`md-view\n${target}\n\`\`\``,
+      renderBlock: createMarkdownCodeBlockRenderer(blocks),
+    }))
+    await chat.renderOnce()
+    return chat
+  }
+  return { directory, write, open, message, renderViewer, select, toast, current: () => destination }
 }
 
 test("opens a local file and returns to the session without submitting a prompt", async () => {
@@ -132,6 +159,47 @@ test("opens the selected document from the home screen picker", async () => {
 })
 
 const filler = Array.from({ length: 25 }, (_, i) => `paragraph ${i}`).join("\n\n")
+
+test("clicking an md-view block opens the heading and q returns to chat", async () => {
+  const route = { type: "session", sessionID: "test" } as const
+  const app = await setup(`${filler}\n\n## Next step\n\nDestination\n\n${filler}`, route)
+  const chat = await app.message("my file.md#next-step")
+  expect(chat.captureCharFrame()).toContain("[Open] my file.md#next-step")
+  await chat.mockMouse.click(2, 0)
+  await chat.waitFor(() => app.current().type === "plugin")
+  const view = await app.renderViewer()
+  await view.waitForFrame(frame => frame.includes("Destination"))
+  await view.key("q")
+  expect(app.current()).toEqual(route)
+})
+
+test("md-view leaves external URLs as code", async () => {
+  const app = await setup("Document")
+  const chat = await app.message("https://example.com/file.md")
+  expect(chat.captureCharFrame()).toContain("https://example.com/file.md")
+  expect(chat.captureCharFrame()).not.toContain("[Open]")
+})
+
+test("md-view reports missing files only after a click and stays in chat", async () => {
+  const route = { type: "session", sessionID: "test" } as const
+  const app = await setup("Document", route)
+  const chat = await app.message("missing.md")
+  expect(app.toast).not.toHaveBeenCalled()
+  await chat.mockMouse.click(8, 0)
+  await chat.waitFor(() => app.toast.mock.calls.length > 0)
+  expect(app.toast.mock.calls[0]?.[0].message).toContain("missing.md")
+  expect(app.current()).toEqual(route)
+})
+
+test("md-view shows the document from the top when the heading is missing", async () => {
+  const app = await setup("# Introduction")
+  const chat = await app.message("my file.md#absent")
+  await chat.mockMouse.click(2, 0)
+  await chat.waitFor(() => app.current().type === "plugin")
+  const view = await app.renderViewer()
+  expect(view.captureCharFrame()).toContain("Introduction")
+  expect(app.toast.mock.calls[0]?.[0].message).toContain("#absent")
+})
 
 test("o opens the current linked file in the default app and returns to the session", async () => {
   using open = spyOn(navigation, "openWithDefaultApp").mockResolvedValue(undefined)
