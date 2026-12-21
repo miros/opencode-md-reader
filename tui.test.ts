@@ -164,7 +164,7 @@ test("clicking an md-view block opens the heading and q returns to chat", async 
   const route = { type: "session", sessionID: "test" } as const
   const app = await setup(`${filler}\n\n## Next step\n\nDestination\n\n${filler}`, route)
   const chat = await app.message("my file.md#next-step")
-  expect(chat.captureCharFrame()).toContain("📖 my file.md#next-step")
+  expect(chat.captureCharFrame()).toContain("[📖 View] my file.md#next-step")
   await chat.mockMouse.click(5, 0)
   await chat.waitFor(() => app.current().type === "plugin")
   const view = await app.renderViewer()

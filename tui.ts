@@ -45,7 +45,7 @@ export default Plugin.define({
       const [file, anchor, extra] = target.split("#")
       if (!isMarkdown(file) || extra !== undefined) return
       return new TextRenderable(context.renderer, {
-        content: t`📖 ${underline(target)}`,
+        content: t`[📖 ${underline("View")}] ${target}`,
         fg: context.theme.hue.accent[500],
         selectable: false,
         alignSelf: "flex-start",
