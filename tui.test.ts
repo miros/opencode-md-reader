@@ -1,0 +1,289 @@
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import type { Plugin } from "@opencode/plugin/tui"
+import type { Destination, KeymapCommand, KeymapLayer, Page, Route } from "@opencode/plugin/tui/context"
+import { RGBA } from "@opentui/core"
+import { testRender, useRenderer } from "@opentui/solid"
+import { createStore, produce } from "solid-js/store"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import * as navigation from "./navigation"
+import plugin from "./tui"
+
+const cleanup: Array<() => Promise<void>> = []
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose()
+})
+
+const base = RGBA.fromInts(224, 224, 224)
+const colors = new Proxy({}, { get: () => base })
+const theme = {
+  syntax: colors, markdown: colors, border: colors, background: { base: RGBA.fromInts(20, 20, 20) },
+  text: { base, muted: base, feedback: { warning: colors, error: colors, info: colors, success: colors } },
+  hue: { accent: colors }, categorical: [colors], diff: { text: colors, background: colors },
+}
+
+async function setup(content: string, route: Route = { type: "home" }) {
+  const directory = await mkdtemp(join(tmpdir(), "md-viewer-"))
+  cleanup.push(() => rm(directory, { recursive: true }))
+  const write = (file: string, text: string) => writeFile(join(directory, file), text)
+  await write("my file.md", content)
+  let page!: Page
+  let destination: Destination = route
+  const commands: KeymapCommand[] = []
+  const select = mock(async () => "my file.md")
+  const toast = mock((_input: { message: string }) => {})
+  const saved = new Map<string, { width: number }>()
+  const context = {
+    theme, location: { directory },
+    storage: {
+      store(key: string, { initial }: { initial: { width: number } }) {
+        const [settings, setSettings] = createStore(saved.get(key) ?? initial)
+        return [settings, async (update: (draft: typeof initial) => void) => {
+          setSettings(produce(update))
+          saved.set(key, { ...settings })
+        }]
+      },
+    },
+    data: { session: { get: () => ({ location: { directory } }) } },
+    keymap: { layer: (factory: () => KeymapLayer) => commands.push(...factory().commands ?? []) },
+    ui: {
+      format: { path: (path: string) => path.slice(directory.length + 1) },
+      toast: { show: toast },
+      dialog: { select },
+      router: {
+        register: (value: Page) => { page = value },
+        current: () => destination,
+        navigate: (next: Destination) => { destination = next },
+      },
+    },
+  } as unknown as Plugin.Context
+  await plugin.setup(context)
+
+  async function open(input?: string) {
+    await commands.find(c => c.slash?.name === "md" && c.slash.arguments)!.run(input)
+    if (destination.type !== "plugin") throw new Error("Viewer did not open")
+    const data = destination.data
+    const firstCommand = commands.length
+    const view = await testRender(() => {
+      Object.assign(context, { renderer: useRenderer() })
+      return page.render({ data })
+    }, { width: 150, height: 15 })
+    cleanup.push(() => view.dispose())
+    await view.renderOnce()
+    const viewerCommands = commands.slice(firstCommand)
+    const bindings = viewerCommands.flatMap(c => c.bind ? c.bind.split(",") : [])
+    async function key(bind: string) {
+      const command = viewerCommands.find(c => c.bind === bind)
+      if (!command) throw new Error(`Missing binding: ${bind}`)
+      await command.run()
+      await view.renderOnce()
+      return view.captureCharFrame()
+    }
+    async function click(label: string) {
+      const rows = view.captureCharFrame().split("\n")
+      const y = rows.findIndex(row => row.includes(label))
+      if (y < 0) throw new Error(`Missing link: ${label}`)
+      await view.mockMouse.click(rows[y].indexOf(label), y)
+    }
+    return { ...view, bindings, key, click }
+  }
+  return { directory, write, open, select, toast, current: () => destination }
+}
+
+test("opens a local file and returns to the session without submitting a prompt", async () => {
+  const route = { type: "session", sessionID: "test" } as const
+  const app = await setup("# Hello **world**", route)
+  const view = await app.open('"my file.md"')
+  expect(view.captureCharFrame()).toContain("Hello world")
+  await view.key("escape")
+  expect(app.current()).toEqual(route)
+})
+
+test("opens an @ file mention with spaces without showing the picker or submitting a prompt", async () => {
+  const app = await setup("# Selected document")
+  const view = await app.open("@my file.md ")
+  expect(view.captureCharFrame()).toContain("Selected document")
+  expect(app.select).not.toHaveBeenCalled()
+})
+
+test("preserves a leading @ in the selected filename", async () => {
+  const app = await setup("Other document")
+  await app.write("@notes.md", "Selected notes")
+  const view = await app.open("@@notes.md")
+  expect(view.captureCharFrame()).toContain("Selected notes")
+})
+
+test("opens the selected document from the home screen picker", async () => {
+  const app = await setup("Selected document")
+  const view = await app.open()
+  expect(app.select).toHaveBeenCalledTimes(1)
+  expect(view.captureCharFrame()).toContain("Selected document")
+  await view.key("escape")
+  expect(app.current()).toEqual({ type: "home" })
+})
+
+const filler = Array.from({ length: 25 }, (_, i) => `paragraph ${i}`).join("\n\n")
+
+test("o opens the current linked file in the default app and returns to the session", async () => {
+  using open = spyOn(navigation, "openWithDefaultApp").mockResolvedValue(undefined)
+  const route = { type: "session", sessionID: "test" } as const
+  const app = await setup("[Read](other%20file.md)", route)
+  await app.write("other file.md", "Linked document")
+  const view = await app.open("my file.md")
+  await view.click("Read")
+  await view.waitForFrame(frame => frame.includes("Linked document"))
+  await view.key("o")
+  expect(open).toHaveBeenCalledWith(join(app.directory, "other file.md"))
+  expect(app.current()).toEqual(route)
+})
+
+test("keeps the viewer open when the default app fails to open the file", async () => {
+  using open = spyOn(navigation, "openWithDefaultApp").mockRejectedValue(new Error("Open failed"))
+  const app = await setup("Document")
+  const view = await app.open("my file.md")
+  await view.key("o")
+  expect(open).toHaveBeenCalledWith(join(app.directory, "my file.md"))
+  expect(app.current().type).toBe("plugin")
+  expect(app.toast.mock.calls[0]?.[0].message).toBe("Open failed")
+})
+
+test("shows scrolling, width, open and close shortcuts in the footer", async () => {
+  const app = await setup("[Open](other.md)")
+  const view = await app.open("my file.md")
+  expect(view.bindings.sort()).toEqual(["/", "down", "escape", "o", "pagedown", "pageup", "up"])
+  expect(view.captureCharFrame().trim().split("\n").at(-1)).toContain("↑/↓ scroll   PgUp/PgDn page   / width (80%)   o open   Esc close")
+})
+
+test("scroll progress updates at the right edge of the footer", async () => {
+  const app = await setup(filler)
+  const view = await app.open("my file.md")
+  const rows = view.captureCharFrame().trimEnd().split("\n")
+  expect(rows[0].trim()).toBe("my file.md")
+  expect(rows.at(-1)).toEndWith(" 0%")
+  const scrolled = (await view.key("pagedown")).trimEnd().split("\n").at(-1)!
+  expect(scrolled).toMatch(/ [1-9]\d?%$/)
+  expect(scrolled.length).toBe(rows[1].trimEnd().length)
+})
+
+test("slash toggles between centered 80% and full width", async () => {
+  const app = await setup("Centered text")
+  const view = await app.open("my file.md")
+  function check(frame: string, percent: number, inset: number) {
+    const rows = frame.split("\n")
+    expect(rows[0].indexOf("my file.md")).toBe(inset)
+    expect(rows[1].trim().length).toBe(150 - inset * 2)
+    expect(rows[2].indexOf("Centered text")).toBe(inset)
+    expect(rows.at(-2)?.indexOf("↑")).toBe(inset)
+    expect(frame).toContain(`width (${percent}%)`)
+  }
+  check(view.captureCharFrame(), 80, 17)
+  check(await view.key("/"), 100, 2)
+  check(await view.key("/"), 80, 17)
+})
+
+test("remembers the selected width when reopening the viewer", async () => {
+  const app = await setup("Document")
+  const view = await app.open("my file.md")
+  await view.key("/")
+  await view.key("escape")
+  const reopened = await app.open("my file.md")
+  expect(reopened.captureCharFrame()).toContain("width (100%)")
+})
+
+test("resizing a narrow terminal keeps the column centered and hints visible", async () => {
+  const app = await setup("Document")
+  const view = await app.open("my file.md")
+  view.resize(80, 15)
+  await view.renderOnce()
+  const frame = view.captureCharFrame()
+  expect(frame.split("\n")[2].indexOf("Document")).toBe(10)
+  expect(frame).toContain("width (80%)")
+  expect(frame).toContain("Esc close")
+  expect(frame.trimEnd()).toEndWith("100%")
+})
+
+test("changing width keeps the current heading in view as paragraphs rewrap", async () => {
+  const paragraphs = ("long paragraph ".repeat(9) + "\n\n").repeat(25)
+  const app = await setup(`[Jump](#section)\n\n${paragraphs}## Section\n\n${filler}`)
+  const view = await app.open("my file.md")
+  await view.click("Jump")
+  await view.waitForFrame(frame => frame.includes("Section"))
+  expect((await view.key("/")).split("\n")[2]).toContain("Section")
+  expect((await view.key("/")).split("\n")[2]).toContain("Section")
+})
+
+test("changing width keeps the first visible word in a long paragraph", async () => {
+  const app = await setup(Array.from({ length: 600 }, (_, i) => `word${i}`).join(" "))
+  const view = await app.open("my file.md")
+  const before = await view.key("pagedown")
+  const firstWord = before.split("\n")[2].trim().split(" ")[0]
+  expect(firstWord).not.toBe("word0")
+  expect((await view.key("/")).split("\n")[2].trim().split(" ")).toContain(firstWord)
+})
+
+test("arrow keys scroll one line in either direction", async () => {
+  const app = await setup(filler)
+  const view = await app.open("my file.md")
+  const initial = view.captureCharFrame()
+  const down = await view.key("down")
+  expect(down.split("\n").slice(2, 12)).toEqual(initial.split("\n").slice(3, 13))
+  expect(await view.key("up")).toBe(initial)
+})
+
+test("Page Down and Page Up scroll one viewport at a time", async () => {
+  const app = await setup(Array.from({ length: 30 }, (_, i) => `- line ${i}`).join("\n"))
+  const view = await app.open("my file.md")
+  const initial = view.captureCharFrame()
+  expect(initial.split("\n")[12]).toContain("line 10")
+  expect((await view.key("pagedown")).split("\n")[2]).toContain("line 11")
+  expect(await view.key("pageup")).toBe(initial)
+})
+
+test("the mouse wheel scrolls the document", async () => {
+  const app = await setup(filler)
+  const view = await app.open("my file.md")
+  expect(view.captureCharFrame()).toContain("paragraph 0")
+  await view.mockMouse.scroll(75, 5, "down")
+  await view.waitForFrame(frame => !frame.includes("paragraph 0"))
+})
+
+test("clicking a duplicate heading anchor jumps to the correct occurrence", async () => {
+  const app = await setup(`[Jump](#step-1)\n\n## Step\n\n${filler}\n\n## Step\n\nTarget\n\n${filler}`)
+  const view = await app.open("my file.md")
+  await view.click("Jump")
+  const after = await view.waitForFrame(frame => frame.includes("Target"))
+  expect(after).not.toContain("Jump")
+})
+
+test("uses heading labels for anchors and follows links from the visible section", async () => {
+  const app = await setup(`[Jump](#read-me)\n\n${filler}\n\n## [Read me](details.md)\n\n${filler}`)
+  await app.write("details.md", "Details page")
+  const view = await app.open("my file.md")
+  await view.click("Jump")
+  await view.waitForFrame(frame => frame.includes("Read me"))
+  await view.click("Read me")
+  await view.waitForFrame(frame => frame.includes("Details page"))
+})
+
+test("Escape closes the viewer after following a cross-document link", async () => {
+  const app = await setup("[Open](other.md#next-step)")
+  await app.write("other.md", `${filler}\n\n## Next step\n\nDestination\n\n${filler}`)
+  const view = await app.open("my file.md")
+  await view.click("Open")
+  await view.waitForFrame(frame => frame.includes("Destination"))
+  await view.key("escape")
+  expect(app.current()).toEqual({ type: "home" })
+})
+
+test("navigates links in tables and keeps the document on broken links", async () => {
+  const app = await setup("[Missing](other.md#absent)\n\n| Title |\n|---|\n| [Read](other.md) |")
+  await app.write("other.md", "# Another page")
+  const view = await app.open("my file.md")
+  await view.click("Missing")
+  await view.waitFor(() => app.toast.mock.calls.length > 0)
+  expect(view.captureCharFrame()).toContain("Missing")
+  expect(app.toast.mock.calls[0]?.[0].message).toContain("#absent")
+  await view.click("Read")
+  await view.waitForFrame(frame => frame.includes("Another page"))
+})
