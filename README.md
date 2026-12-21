@@ -18,3 +18,11 @@ Or add it to `~/.config/opencode/opencode.json`:
 }
 ```
 
+## Usage
+
+Run `/md` in OpenCode to open a Markdown file in the TUI viewer. You can also run **View Markdown** from the command palette.
+
+- `/md` opens a file picker for `.md`, `.markdown`, and `.mdx` files in the current directory.
+- `/md <path>` opens a specific file directly. Relative, absolute, `~/`, quoted, and `@path` paths work.
+
+
