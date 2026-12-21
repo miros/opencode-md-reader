@@ -29,7 +29,7 @@ function findHeading(markdown: MarkdownRenderable, anchor: string) {
   }
 }
 
-export function Viewer(props: { context: Plugin.Context; initial: Document; close: () => void }) {
+export function Viewer(props: { context: Plugin.Context; initial: Document; anchor?: string; close: () => void }) {
   const { context, initial } = props
   const { renderer, theme } = context
   const syntax = generateSyntax(theme, renderer.nativeScene)
@@ -81,6 +81,8 @@ export function Viewer(props: { context: Plugin.Context; initial: Document; clos
 
   onMount(() => {
     markdown.content = initial.content
+    const anchor = props.anchor
+    if (anchor) void run(() => show({ path: initial.path, anchor }))
     scroll.verticalScrollBar.on("change", updatePercent)
     scroll.viewport.on("resize", updatePercent)
     scroll.content.on("resize", updatePercent)
