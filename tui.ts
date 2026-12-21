@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { MouseButton, TextRenderable } from "@opentui/core"
+import { MouseButton, t, TextRenderable, underline } from "@opentui/core"
 import { isMarkdown, listMarkdown, readMarkdown, resolvePath } from "./files"
 import { Viewer } from "./viewer"
 
@@ -45,7 +45,7 @@ export default Plugin.define({
       const [file, anchor, extra] = target.split("#")
       if (!isMarkdown(file) || extra !== undefined) return
       return new TextRenderable(context.renderer, {
-        content: `[Open] ${target}`,
+        content: t`📖 ${underline(target)}`,
         fg: context.theme.hue.accent[500],
         selectable: false,
         alignSelf: "flex-start",

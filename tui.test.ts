@@ -164,8 +164,8 @@ test("clicking an md-view block opens the heading and q returns to chat", async 
   const route = { type: "session", sessionID: "test" } as const
   const app = await setup(`${filler}\n\n## Next step\n\nDestination\n\n${filler}`, route)
   const chat = await app.message("my file.md#next-step")
-  expect(chat.captureCharFrame()).toContain("[Open] my file.md#next-step")
-  await chat.mockMouse.click(2, 0)
+  expect(chat.captureCharFrame()).toContain("📖 my file.md#next-step")
+  await chat.mockMouse.click(5, 0)
   await chat.waitFor(() => app.current().type === "plugin")
   const view = await app.renderViewer()
   await view.waitForFrame(frame => frame.includes("Destination"))
@@ -177,7 +177,7 @@ test("md-view leaves external URLs as code", async () => {
   const app = await setup("Document")
   const chat = await app.message("https://example.com/file.md")
   expect(chat.captureCharFrame()).toContain("https://example.com/file.md")
-  expect(chat.captureCharFrame()).not.toContain("[Open]")
+  expect(chat.captureCharFrame()).not.toContain("📖")
 })
 
 test("md-view reports missing files only after a click and stays in chat", async () => {
