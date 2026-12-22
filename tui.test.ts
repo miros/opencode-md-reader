@@ -160,7 +160,7 @@ test("opens the selected document from the home screen picker", async () => {
 
 const filler = Array.from({ length: 25 }, (_, i) => `paragraph ${i}`).join("\n\n")
 
-test("clicking an md-view block opens the heading and q returns to chat", async () => {
+test("clicking View opens the heading and q returns to chat", async () => {
   const route = { type: "session", sessionID: "test" } as const
   const app = await setup(`${filler}\n\n## Next step\n\nDestination\n\n${filler}`, route)
   const chat = await app.message("my file.md#next-step")
@@ -171,6 +171,19 @@ test("clicking an md-view block opens the heading and q returns to chat", async 
   await view.waitForFrame(frame => frame.includes("Destination"))
   await view.key("q")
   expect(app.current()).toEqual(route)
+})
+
+test("the path and heading are selectable without opening the viewer", async () => {
+  const app = await setup("## Next step")
+  const target = "my file.md#next-step"
+  const chat = await app.message(target)
+  const start = chat.captureCharFrame().indexOf(target)
+  await chat.mockMouse.click(start, 0)
+  await chat.mockMouse.click(start + target.indexOf("#"), 0)
+  await chat.mockMouse.drag(start, 0, start + target.length, 0)
+  await chat.renderOnce()
+  expect(chat.renderer.getSelection()?.getSelectedText()).toBe(target)
+  expect(app.current()).toEqual({ type: "home" })
 })
 
 test("md-view leaves external URLs as code", async () => {

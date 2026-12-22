@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { MouseButton, t, TextRenderable, underline } from "@opentui/core"
+import { BoxRenderable, MouseButton, t, TextRenderable, underline } from "@opentui/core"
 import { isMarkdown, listMarkdown, readMarkdown, resolvePath } from "./files"
 import { Viewer } from "./viewer"
 
@@ -44,17 +44,26 @@ export default Plugin.define({
       if (!block.closed || /[\r\n]|^[a-z][\w+.-]*:|^\/\//i.test(target)) return
       const [file, anchor, extra] = target.split("#")
       if (!isMarkdown(file) || extra !== undefined) return
-      return new TextRenderable(context.renderer, {
-        content: t`[📖 ${underline("View")}] ${target}`,
+      const row = new BoxRenderable(context.renderer, { flexDirection: "row", gap: 1 })
+      row.add(new TextRenderable(context.renderer, {
+        content: t`[📖 ${underline("View")}]`,
         fg: context.theme.hue.accent[500],
         selectable: false,
+        flexShrink: 0,
         alignSelf: "flex-start",
         onMouseUp(event) {
           if (event.button !== MouseButton.LEFT || event.isDragging) return
           event.stopPropagation()
           void open(file, anchor)
         },
-      })
+      }))
+      row.add(new TextRenderable(context.renderer, {
+        content: target,
+        fg: context.theme.text.base,
+        selectable: true,
+        flexShrink: 1,
+      }))
+      return row
     })
 
     context.keymap.layer(() => ({
