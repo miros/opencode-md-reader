@@ -78,7 +78,7 @@ async function setup(content: string, route: Route = { type: "home" }) {
     const view = await testRender(() => {
       Object.assign(context, { renderer: useRenderer() })
       return page.render({ data })
-    }, { width: 150, height: 15 })
+    }, { width: 150, height: 15, kittyKeyboard: true })
     cleanup.push(() => view.dispose())
     await view.renderOnce()
     const viewerCommands = commands.slice(firstCommand)
@@ -237,11 +237,106 @@ test("keeps the viewer open when the default app fails to open the file", async 
   expect(app.toast.mock.calls[0]?.[0].message).toBe("Open failed")
 })
 
-test("shows scrolling, width, open and close shortcuts in the footer", async () => {
+test("t opens searchable contents in heading order", async () => {
+  const app = await setup("# Intro\n\n## [Setup](other.md)\n\n### Setup tips\n\n```\n# Example\n```")
+  const view = await app.open("my file.md")
+  await view.key("t")
+  expect(view.captureCharFrame()).toMatch(/▸ Intro.*\n.*    Setup .*\n.*      Setup tips/)
+  await view.mockInput.typeText("SETup")
+  await view.renderOnce()
+  expect(view.captureCharFrame()).toContain("▸   Setup")
+  expect(view.captureCharFrame()).not.toContain("Intro")
+  await view.mockInput.typeText("xyz")
+  await view.renderOnce()
+  expect(view.captureCharFrame()).toContain("No matching headings")
+})
+
+test("contents fills the reading area at both widths and leaves a row below search", async () => {
+  const app = await setup("# Intro")
+  const view = await app.open("my file.md")
+  for (const width of [80, 100]) {
+    if (width === 100) await view.key("/")
+    await view.key("t")
+    for (const [cols, height] of [[150, 30], [80, 20]]) {
+      view.resize(cols, height)
+      await view.renderOnce()
+      const rows = view.captureCharFrame().split("\n")
+      const inset = (100 - width) * cols / 200 + 2
+      expect(rows[2].indexOf("╭")).toBe(inset)
+      expect(rows[2].indexOf("╮")).toBe(cols - inset - 1)
+      expect(rows[3]).toContain("Search headings")
+      expect(rows[4].trim()).toMatch(/^│ +│$/)
+      expect(rows[5]).toContain("▸ Intro")
+      const footer = rows.findLastIndex(row => row.includes("───"))
+      expect(rows[footer - 1].indexOf("╰")).toBe(inset)
+    }
+    view.mockInput.pressEscape()
+    await view.waitForFrame(frame => !frame.includes("Table of Contents"))
+  }
+})
+
+test("hovering a heading moves the contents selection and Enter opens it", async () => {
+  const app = await setup(`# Intro\n\n${filler}\n\n# Details\n\n${filler}`)
+  const view = await app.open("my file.md")
+  const rows = (await view.key("t")).split("\n")
+  const y = rows.findIndex(row => row.includes("Details"))
+  await view.mockMouse.moveTo(rows[y].indexOf("Details"), y)
+  const frame = await view.waitForFrame(frame => frame.includes("▸ Details"))
+  expect(frame).not.toContain("▸ Intro")
+  view.mockInput.pressEnter()
+  const document = await view.waitForFrame(frame => !frame.includes("Table of Contents"))
+  expect(document.split("\n")[2]).toContain("Details")
+})
+
+test("scrolling contents and clicking a heading jumps to its section", async () => {
+  const app = await setup(Array.from({ length: 30 }, (_, i) => `# Topic ${i}\n\n${filler}`).join("\n\n"))
+  const view = await app.open("my file.md")
+  await view.key("t")
+  await view.mockMouse.scroll(75, 5, "down")
+  await view.waitForFrame(frame => !frame.includes("▸ Topic 0"))
+  await view.click("Topic 6")
+  await view.renderOnce()
+  expect(view.captureCharFrame().split("\n")[2]).toContain("Topic 6")
+  expect(view.captureCharFrame()).not.toContain("Table of Contents")
+})
+
+test("contents jumps to the selected duplicate and remembers the visible section on dismissal", async () => {
+  const app = await setup(`# Step\n\n${filler}\n\n# Step\n\nDestination\n\n${filler}`)
+  const view = await app.open("my file.md")
+  await view.key("t")
+  view.mockInput.pressArrow("down")
+  view.mockInput.pressEnter()
+  await view.waitForFrame(frame => frame.includes("Destination"))
+  await view.key("down")
+  const before = view.captureCharFrame()
+  expect(await view.key("t")).toMatch(/  Step.*\n.*▸ Step/)
+  view.mockInput.pressEscape()
+  expect(await view.waitForFrame(frame => !frame.includes("Table of Contents"))).toBe(before)
+  expect(app.current().type).toBe("plugin")
+})
+
+test("contents lists headings from the linked document", async () => {
+  const app = await setup("# Original\n\n[Open](other.md)")
+  await app.write("other.md", "## Linked")
+  const view = await app.open("my file.md")
+  await view.click("Open")
+  await view.waitForFrame(frame => frame.includes("Linked"))
+  expect(await view.key("t")).toContain("▸   Linked")
+})
+
+test("contents reports documents without headings", async () => {
+  const app = await setup("Just text")
+  const view = await app.open("my file.md")
+  await view.key("t")
+  expect(view.captureCharFrame()).not.toContain("Table of Contents")
+  expect(app.toast.mock.calls[0][0].message).toContain("No headings")
+})
+
+test("shows viewer shortcuts in the footer", async () => {
   const app = await setup("[Open](other.md)")
   const view = await app.open("my file.md")
-  expect(view.bindings.sort()).toEqual(["/", "down", "escape", "o", "pagedown", "pageup", "q", "up"])
-  expect(view.captureCharFrame().trim().split("\n").at(-1)).toContain("↑/↓ scroll   PgUp/PgDn page   / width (80%)   o open   q/Esc close")
+  expect(view.bindings.sort()).toEqual(["/", "down", "escape", "o", "pagedown", "pageup", "q", "t", "up"])
+  expect(view.captureCharFrame().trim().split("\n").at(-1)).toContain("↑/↓ scroll   PgUp/PgDn page   / width (80%)   t contents   o open   q/Esc close")
 })
 
 test("scroll progress updates at the right edge of the footer", async () => {
