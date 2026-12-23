@@ -48,7 +48,7 @@ async function setup(content: string, route: Route = { type: "home" }) {
   let destination: Destination = route
   const layers: KeymapLayer[] = []
   const blocks = new Map<string, MarkdownCodeBlockRenderer>()
-  const select = mock(async () => "my file.md")
+  const select = mock(async (_options: { options: { value: string; footer?: string }[] }) => "my file.md")
   const toast = mock((_input: { message: string }) => {})
   const saved = new Map<string, { width: number }>()
   const context = {
@@ -645,4 +645,17 @@ test("the diff shortcut follows the current file after opening a link", async ()
   await view.waitForFrame(frame => frame.includes("Back") && frame.includes("d diff"))
   await view.click("Back")
   await view.waitForFrame(frame => frame.includes("Open") && !frame.includes("d diff"))
+})
+
+test("the picker marks modified and new files", async () => {
+  const app = await setup("Before")
+  await app.write("same.md", "Same")
+  await commitFiles(app.directory)
+  await app.write("my file.md", "After")
+  await app.write("new.md", "New")
+  await app.open()
+  const { options } = app.select.mock.calls[0][0]
+  expect(options.map(({ value, footer }) => [value, footer])).toEqual([
+    ["my file.md", "±"], ["new.md", "+"], ["same.md", undefined],
+  ])
 })

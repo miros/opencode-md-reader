@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { BoxRenderable, MouseButton, t, TextRenderable, underline } from "@opentui/core"
-import { isMarkdown, listMarkdown, readMarkdown, resolvePath } from "./files"
+import { isMarkdown, listChanges, listMarkdown, readMarkdown, resolvePath } from "./files"
 import { Viewer } from "./viewer"
 import { describeComparison, parseComparison, readComparison } from "./diff"
 import { DiffViewer } from "./diff-viewer"
@@ -31,11 +31,14 @@ export default Plugin.define({
         }
         let { file, anchor } = target
         if (!file) {
-          const files = await listMarkdown(directory)
+          const [files, { modified, untracked }] = await Promise.all([listMarkdown(directory), listChanges(directory)])
           if (!files.length) throw new Error("No Markdown files found")
           file = await dialog.select({
             title: "View Markdown",
-            options: files.map(value => ({ title: value, value })),
+            options: files.map(value => ({
+              title: value, value,
+              footer: modified.has(value) ? "±" : untracked.has(value) ? "+" : undefined,
+            })),
           })
           if (!file) return
         }

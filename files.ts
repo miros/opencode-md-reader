@@ -24,6 +24,24 @@ export async function listMarkdown(directory: string) {
   }
 }
 
+export async function listChanges(directory: string) {
+  const git = async (...args: string[]) => {
+    try {
+      const { stdout } = await exec("git", ["-c", "core.fsmonitor=false", ...args], {
+        cwd: directory, timeout: 10000, maxBuffer: 16 * 1024 * 1024,
+      })
+      return stdout.split("\0").filter(isMarkdown)
+    } catch {
+      return []
+    }
+  }
+  const [modified, untracked] = await Promise.all([
+    git("diff", "--name-only", "-z", "--relative", "--no-ext-diff", "--no-textconv", "HEAD"),
+    git("ls-files", "--others", "--exclude-standard", "-z"),
+  ])
+  return { modified: new Set(modified), untracked: new Set(untracked) }
+}
+
 export async function requireFile(path: string) {
   if (!(await stat(path)).isFile()) throw new Error(`Not a regular file: ${path}`)
 }
