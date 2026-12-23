@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin/tui"
 import { BoxRenderable, MouseButton, t, TextRenderable, underline } from "@opentui/core"
 import { isMarkdown, listMarkdown, readMarkdown, resolvePath } from "./files"
 import { Viewer } from "./viewer"
-import { describeComparison, parseComparison, readDiff } from "./diff"
+import { describeComparison, parseComparison, readComparison } from "./diff"
 import { DiffViewer } from "./diff-viewer"
 
 const name = "opencode-md-reader"
@@ -25,8 +25,8 @@ export default Plugin.define({
       const directory = session?.location?.directory ?? (context.location ?? context.data.location.default()).directory
       try {
         if ("comparison" in target) {
-          const patch = await readDiff(directory, target.comparison)
-          router.navigate({ type: "plugin", name, data: { previous, comparison: { title: target.title, patch } } })
+          const documents = await readComparison(directory, target.comparison)
+          router.navigate({ type: "plugin", name, data: { previous, comparison: { title: target.title, ...documents } } })
           return
         }
         let { file, anchor } = target

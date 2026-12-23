@@ -57,5 +57,7 @@ Use one argument per line and keep spaces literal. Relative paths start in the s
 
 Use branch names, tags, commit IDs, or ancestors such as `HEAD~1`. The plugin rejects options, shell expressions, parent traversal, and extra arguments. It checks local files for symbolic links and runs commands without a shell.
 
-The viewer groups added and removed lines and renders each group as Markdown. Tables and code fences can span group boundaries. Press `d` to inspect the raw patch. Use the arrow keys or Page Up and Page Down to scroll. Press `q` or `Esc` to return to chat.
+The viewer compares complete Markdown documents. It shows edits within paragraphs and simple list items. Removed words have a strikethrough. Added words appear in bold. Tables with the same column count share one grid. The viewer matches rows by the first cell and marks edits inside each cell. It shows both versions of changed code blocks.
+
+Click a folded section to reveal unchanged text. Press `c` to expand or collapse all sections and `d` to inspect the raw patch. Use the arrow keys or Page Up and Page Down to scroll. Press `q` or `Esc` to return to chat.
 
