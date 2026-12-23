@@ -83,5 +83,34 @@ function words(tokens: Token[], styles: string[] = [], href?: string): Word[] {
 }
 
 export function compareWords(before: Token[], after: Token[]) {
-  return align(words(before), words(after), word => JSON.stringify(word))
+  const pairs = align(words(before), words(after), word => JSON.stringify(word))
+  const result: Pair<Word>[] = []
+  const same = (pair: Pair<Word>) => pair.before && pair.after
+  for (let start = 0; start < pairs.length;) {
+    if (same(pairs[start])) {
+      result.push(pairs[start++])
+      continue
+    }
+
+    // Spaces, punctuation and short isolated words can split a rewrite into alternating edits.
+    let end = start
+    while (end < pairs.length) {
+      while (end < pairs.length && !same(pairs[end])) end++
+      let next = end
+      let shared = ""
+      while (next < pairs.length && same(pairs[next])) shared += pairs[next++].after!.text
+      const anchors = shared.match(/[\p{L}\p{N}_]+/gu) ?? []
+      if (next === pairs.length || anchors.length > 1 || (anchors[0]?.length ?? 0) >= 5 || shared.includes("\n")) break
+      end = next
+    }
+    const phrase = pairs.slice(start, end)
+    if (phrase.some(pair => !pair.after) && phrase.some(pair => !pair.before)) {
+      for (const { before } of phrase) if (before) result.push({ before })
+      for (const { after } of phrase) if (after) result.push({ after })
+    } else {
+      for (const pair of phrase) result.push(pair)
+    }
+    start = end
+  }
+  return result
 }
