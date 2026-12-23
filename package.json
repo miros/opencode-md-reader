@@ -10,7 +10,9 @@
   },
   "dependencies": {
     "@opencode/theme": "2.6.4",
-    "github-slugger": "2.0.0"
+    "diff": "9.0.0",
+    "github-slugger": "2.0.0",
+    "marked": "18.4.4"
   },
   "devDependencies": {
     "@opencode/plugin": "2.6.4",

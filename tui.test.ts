@@ -98,7 +98,7 @@ async function setup(content: string, route: Route = { type: "home" }) {
     }
     return { ...view, bindings, key, click }
   }
-  async function message(target: string) {
+  async function message(target: string, language = "md-view") {
     const chat = await testRender(() => null, { width: 80, height: 10 })
     const { renderer } = chat
     Object.assign(context, { renderer })
@@ -109,7 +109,7 @@ async function setup(content: string, route: Route = { type: "home" }) {
     })
     renderer.root.add(new MarkdownRenderable(renderer, {
       syntaxStyle,
-      content: `\`\`\`md-view\n${target}\n\`\`\``,
+      content: `\`\`\`${language}\n${target}\n\`\`\``,
       renderBlock: createMarkdownCodeBlockRenderer(blocks),
     }))
     await chat.renderOnce()
@@ -171,6 +171,73 @@ test("clicking View opens the heading and q returns to chat", async () => {
   await view.waitForFrame(frame => frame.includes("Destination"))
   await view.key("q")
   expect(app.current()).toEqual(route)
+})
+
+test("Diff compares files on click, formats Markdown and shows the original patch on d", async () => {
+  const route = { type: "session", sessionID: "test" } as const
+  const app = await setup("# Before **one**\n", route)
+  const chat = await app.message("file\nmy file.md\nnew.md", "md-diff")
+  expect(chat.captureCharFrame()).toContain("[📖 Diff] my file.md → new.md")
+  expect(app.toast).not.toHaveBeenCalled()
+  await app.write("new.md", "# After **two**\n")
+  await chat.mockMouse.click(5, 0)
+  await chat.waitFor(() => app.current().type === "plugin")
+  const view = await app.renderViewer()
+  const rendered = view.captureCharFrame()
+  expect(rendered).toContain("Before one")
+  expect(rendered).toContain("After two")
+  const raw = await view.key("d")
+  expect(raw).toContain("-# Before **one**")
+  expect(raw).toContain("+# After **two**")
+  expect(await view.key("d")).toContain("After two")
+  await view.key("q")
+  expect(app.current()).toEqual(route)
+})
+
+test("formatted comparisons keep one table grid and show edited words in context", async () => {
+  const table = "| Property | Meaning |\n|---|---|\n| `id` | A stable identifier |\n"
+  const app = await setup(table + "| `offset` | Last record |\n\nUse the **old** value.")
+  await app.write("new.md", table + "| `replay` | Replay state |\n| `offset` | Next record |\n\nUse the **new** value.")
+  const chat = await app.message("file\nmy file.md\nnew.md", "md-diff")
+  await chat.mockMouse.click(5, 0)
+  await chat.waitFor(() => app.current().type === "plugin")
+  const view = await app.renderViewer()
+  view.resize(90, 30)
+  await view.renderOnce()
+  const frame = view.captureCharFrame()
+  expect(frame).toContain("┌")
+  expect(frame.match(/Property/g)).toHaveLength(1)
+  expect(frame).toContain("+ replay")
+  expect(frame).toContain("Last Next record")
+  expect(frame).toContain("Use the old new value.")
+  expect(frame).not.toContain("@@")
+  expect(await view.key("d")).toContain("| `offset` | Next record |")
+  expect(await view.key("d")).toContain("Last Next record")
+  view.resize(54, 35)
+  await view.renderOnce()
+  expect(view.captureCharFrame()).toContain("Last Next record")
+  expect(view.captureCharFrame()).toContain("Use the old new value.")
+})
+
+test("unchanged sections expand and collapse without hiding the changed heading", async () => {
+  const app = await setup(`${filler}\n\n## Policy\n\nKeep one copy.`)
+  await app.write("new.md", `${filler}\n\n## Policy\n\nKeep two copies.`)
+  const chat = await app.message("file\nmy file.md\nnew.md", "md-diff")
+  await chat.mockMouse.click(5, 0)
+  await chat.waitFor(() => app.current().type === "plugin")
+  const view = await app.renderViewer()
+  expect(view.captureCharFrame()).toContain("Policy")
+  expect(view.captureCharFrame()).not.toContain("paragraph 0")
+  expect(await view.key("c")).toContain("paragraph 0")
+  expect(await view.key("c")).toContain("Policy")
+})
+
+test("Git references display both revisions and reject shell expressions", async () => {
+  const app = await setup("Document")
+  const chat = await app.message("git\nmy file.md\nmain\nHEAD", "md-diff")
+  expect(chat.captureCharFrame()).toContain("[📖 Diff] my file.md (main → HEAD)")
+  const invalid = await app.message("file\nmy file.md\n<(echo test)", "md-diff")
+  expect(invalid.captureCharFrame()).not.toContain("[📖 Diff]")
 })
 
 test("the path and heading are selectable without opening the viewer", async () => {
