@@ -13,6 +13,24 @@ Example for the Installation heading:
 
 \`\`\`md-view
 README.md#installation
+\`\`\`
+
+When referencing a Markdown comparison, use a clickable md-diff block. The viewer computes the diff on click.
+Put each argument on its own line. Use literal session-relative Markdown paths, including spaces.
+Do not include commands, flags, quotes, shell expressions, parent directories or patch text.
+For Git, put git, the path, then zero to two revisions (branch, tag, commit, HEAD or HEAD~N).
+No revisions compares HEAD to the working tree. One compares that revision to the working tree. Two compare those commits.
+\`\`\`md-diff
+git
+README.md
+main
+HEAD
+\`\`\`
+For two local files, put file, the old path, then the new path:
+\`\`\`md-diff
+file
+docs/before.md
+docs/after.md
 \`\`\``,
       })
     })

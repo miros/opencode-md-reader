@@ -25,3 +25,35 @@ Run `/md` in OpenCode to open a Markdown file in the TUI viewer. You can also ru
 - `/md` opens a file picker for `.md`, `.markdown`, and `.mdx` files in the current directory.
 - `/md <path>` opens a specific file directly. Relative, absolute, `~/`, quoted, and `@path` paths work.
 
+### Markdown comparisons in chat
+
+Click `[📖 Diff]` to compute a comparison. The plugin runs `git diff` or `diff -u` when you click. The message stores only the arguments. Reopening a comparison uses the latest files and branch tips.
+
+Compare a tracked file against `HEAD`:
+
+```md-diff
+git
+README.md
+```
+
+Add one revision after the path to compare it with the working tree. Add two to compare those revisions in order:
+
+```md-diff
+git
+README.md
+main
+HEAD
+```
+
+Compare two local files, including untracked files:
+
+```md-diff
+file
+docs/old guide.md
+docs/new guide.md
+```
+
+Use one argument per line. Use session-relative paths with literal spaces. Use branch names, tags, commit IDs, or ancestors such as `HEAD~1`. The plugin rejects options, shell expressions, absolute paths, parent traversal, and extra arguments. It checks local files for symbolic links and runs commands without a shell.
+
+The viewer groups added and removed lines and renders each group as Markdown. Tables and code fences can span group boundaries. Press `d` to inspect the raw patch. Use the arrow keys or Page Up and Page Down to scroll. Press `q` or `Esc` to return to chat.
+
