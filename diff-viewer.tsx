@@ -33,6 +33,22 @@ function inline(theme: Theme, old: Token[], current: Token[], bold = false) {
   return chunks
 }
 
+function rawPatch(theme: Theme, patch: string) {
+  const { text, background } = theme.diff
+  let inHunk = false
+  return new StyledText(patch.split(/(?<=\n)/).map((line): TextChunk => {
+    const chunk = { __isChunk: true, text: line } as const
+    if (line.startsWith("@@")) {
+      inHunk = true
+      return { ...chunk, fg: text.hunkHeader }
+    }
+    if (!inHunk) return { ...chunk, fg: theme.text.muted }
+    if (line.startsWith("+")) return { ...chunk, fg: text.added, bg: background.added }
+    if (line.startsWith("-")) return { ...chunk, fg: text.removed, bg: background.removed }
+    return { ...chunk, fg: text.context }
+  }))
+}
+
 function table(context: Plugin.Context, before: Tokens.Table, after: Tokens.Table) {
   const { theme } = context
   const rows = [{ before: before.header, after: after.header }, ...compareRows(before, after)]
@@ -154,7 +170,11 @@ export function DiffViewer(props: { context: Plugin.Context; title: string; befo
     </box>
     <scrollbox ref={scroll} focusable={false} flexGrow={1} minHeight={0} scrollX={false}>
       <Show when={!raw() && count} fallback={
-        <text fg={theme.text.base} flexShrink={0}>{raw() ? patch || "No changes" : patch ? "No visible Markdown changes. Press d for the raw patch." : "No changes"}</text>
+        <Show when={raw() && patch} fallback={
+          <text fg={theme.text.base} flexShrink={0}>{patch ? "No visible Markdown changes. Press d for the raw patch." : "No changes"}</text>
+        }>
+          <text flexShrink={0} ref={text => { text.content = rawPatch(theme, patch) }} />
+        </Show>
       }>
         <box flexShrink={0} gap={1} paddingY={1}>
           <For each={sections}>{section}</For>

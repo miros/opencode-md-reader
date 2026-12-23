@@ -3,6 +3,9 @@ import { generateSyntax } from "@opencode/theme/tui"
 import { MouseButton, TextRenderable, type MarkdownRenderable, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
 import GithubSlugger from "github-slugger"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
+import { dirname } from "node:path"
+import { readComparison } from "./diff"
+import { DiffViewer } from "./diff-viewer"
 import { readMarkdown, type Document } from "./files"
 import { openExternal, openWithDefaultApp, resolveLink } from "./navigation"
 
@@ -115,11 +118,34 @@ export function Viewer(props: { context: Plugin.Context; initial: Document; anch
   const [path, setPath] = createSignal(initial.path)
   const [percent, setPercent] = createSignal(0)
   const [contents, setContents] = createSignal<{ sections: Section[]; current: number }>()
+  const [changed, setChanged] = createSignal(false)
+  const [comparison, setComparison] = createSignal<{ title: string } & Awaited<ReturnType<typeof readComparison>>>()
   let scroll!: ScrollBoxRenderable
   let markdown!: MarkdownRenderable
   const levels = new Map<number, number>()
   let busy = false
   let disposed = false
+
+  const compareWithHead = (file: string) => readComparison(dirname(file), `git\n${file}`)
+
+  createEffect(on(path, async file => {
+    setChanged(false)
+    // Untracked files and files outside Git have nothing to compare.
+    const result = await compareWithHead(file).catch(() => undefined)
+    if (!disposed && path() === file) setChanged(Boolean(result?.patch))
+  }))
+
+  async function showDiff() {
+    const file = path()
+    const result = await compareWithHead(file)
+    if (disposed) return
+    if (!result.patch) {
+      setChanged(false)
+      context.ui.toast.show({ variant: "info", message: "No changes" })
+      return
+    }
+    setComparison({ title: `${context.ui.format.path(file)} (HEAD → working tree)`, ...result })
+  }
 
   function toggleWidth() {
     return saveSettings(draft => {
@@ -236,7 +262,7 @@ export function Viewer(props: { context: Plugin.Context; initial: Document; anch
 
   context.keymap.layer(() => ({
     priority: 100,
-    enabled: () => !contents(),
+    enabled: () => !contents() && !comparison(),
     commands: [
       { bind: "up", run: () => scroll.scrollBy(-1) },
       { bind: "down", run: () => scroll.scrollBy(1) },
@@ -244,52 +270,61 @@ export function Viewer(props: { context: Plugin.Context; initial: Document; anch
       { bind: "pagedown", run: () => scroll.scrollBy(1, "viewport") },
       { bind: "/", run: toggleWidth },
       { bind: "t", run: showContents },
+      { bind: "d", enabled: changed, run: () => run(showDiff) },
       { bind: "o", run: () => run(openCurrentFile) },
       { bind: "q", run: props.close },
       { bind: "escape", run: props.close },
     ],
   }))
 
-  return <box width={`${width()}%`} alignSelf="center" height="100%" paddingX={2} backgroundColor={theme.background.base}>
-    <box flexDirection="row" height={2} border={["bottom"]} borderColor={theme.border.base}>
-      <text flexGrow={1} minWidth={0} truncate fg={theme.text.base}>{context.ui.format.path(path())}</text>
-    </box>
-    <box flexGrow={1} flexBasis={0} minHeight={0}>
-      <scrollbox ref={scroll} focusable={false} flexGrow={1} minHeight={0} scrollX={false} scrollbarOptions={{ visible: false }}>
-        <markdown
-          ref={markdown}
-          syntaxStyle={syntax}
-          renderBlock={block => {
-            if (block.level) levels.set(block.index, block.level)
-            return undefined
-          }}
-          inlineHook={spans => spans.map(span => span.link ? { ...span, target: span.link.url } : span)}
-          onMouseUp={click}
-          tableOptions={{ style: "grid", cellPaddingX: 1, borderColor: theme.border.base }}
-          conceal
-          fg={theme.markdown.text}
-          bg={theme.background.base}
-          flexShrink={0}
-        />
-      </scrollbox>
-      <Show when={contents()} keyed>
-        {state => <Contents theme={theme} {...state} close={section => {
-          setContents(undefined)
-          if (section) scroll.scrollChildIntoView(section.renderable, { align: "start" })
-        }} />}
-      </Show>
-    </box>
-    <box flexDirection="row" flexWrap="wrap" columnGap={3} flexShrink={0} border={["top"]} borderColor={theme.border.base}>
-      <text fg={theme.text.muted}>↑/↓ scroll</text>
-      <text fg={theme.text.muted}>PgUp/PgDn page</text>
-      <text fg={theme.text.muted}>/ width ({width()}%)</text>
-      <text fg={theme.text.muted}>t contents</text>
-      <text fg={theme.text.muted}>o open</text>
-      <text fg={theme.text.muted}>q/Esc close</text>
-      <box flexGrow={1} minWidth={4} alignItems="flex-end">
-        <text fg={theme.text.muted}>{percent()}%</text>
+  return <box width="100%" height="100%">
+    <box width={`${width()}%`} alignSelf="center" height="100%" paddingX={2} backgroundColor={theme.background.base}>
+      <box flexDirection="row" height={2} border={["bottom"]} borderColor={theme.border.base}>
+        <text flexGrow={1} minWidth={0} truncate fg={theme.text.base}>{context.ui.format.path(path())}</text>
+      </box>
+      <box flexGrow={1} flexBasis={0} minHeight={0}>
+        <scrollbox ref={scroll} focusable={false} flexGrow={1} minHeight={0} scrollX={false} scrollbarOptions={{ visible: false }}>
+          <markdown
+            ref={markdown}
+            syntaxStyle={syntax}
+            renderBlock={block => {
+              if (block.level) levels.set(block.index, block.level)
+              return undefined
+            }}
+            inlineHook={spans => spans.map(span => span.link ? { ...span, target: span.link.url } : span)}
+            onMouseUp={click}
+            tableOptions={{ style: "grid", cellPaddingX: 1, borderColor: theme.border.base }}
+            conceal
+            fg={theme.markdown.text}
+            bg={theme.background.base}
+            flexShrink={0}
+          />
+        </scrollbox>
+        <Show when={contents()} keyed>
+          {state => <Contents theme={theme} {...state} close={section => {
+            setContents(undefined)
+            if (section) scroll.scrollChildIntoView(section.renderable, { align: "start" })
+          }} />}
+        </Show>
+      </box>
+      <box flexDirection="row" flexWrap="wrap" columnGap={3} flexShrink={0} border={["top"]} borderColor={theme.border.base}>
+        <text fg={theme.text.muted}>↑/↓ scroll</text>
+        <text fg={theme.text.muted}>PgUp/PgDn page</text>
+        <text fg={theme.text.muted}>/ width ({width()}%)</text>
+        <text fg={theme.text.muted}>t contents</text>
+        <Show when={changed()}><text fg={theme.text.muted}>d diff</text></Show>
+        <text fg={theme.text.muted}>o open</text>
+        <text fg={theme.text.muted}>q/Esc close</text>
+        <box flexGrow={1} minWidth={4} alignItems="flex-end">
+          <text fg={theme.text.muted}>{percent()}%</text>
+        </box>
       </box>
     </box>
+    <Show when={comparison()} keyed>
+      {result => <box position="absolute" left={0} top={0} width="100%" height="100%">
+        <DiffViewer context={context} {...result} close={() => setComparison(undefined)} />
+      </box>}
+    </Show>
   </box>
 
 }

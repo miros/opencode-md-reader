@@ -3,10 +3,12 @@ import type { Plugin } from "@opencode/plugin/tui"
 import type { Destination, KeymapCommand, KeymapLayer, Page, Route } from "@opencode/plugin/tui/context"
 import { createMarkdownCodeBlockRenderer, MarkdownRenderable, type MarkdownCodeBlockRenderer, RGBA, SyntaxStyle } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
+import { getOwner, onCleanup } from "solid-js"
 import { createStore, produce } from "solid-js/store"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { exec } from "./files"
 import * as navigation from "./navigation"
 import plugin from "./tui"
 
@@ -15,22 +17,36 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
+// OpenTUI's wait helpers stop when no render is scheduled, even if file or process work is pending.
+async function until(condition: () => boolean | Promise<boolean>) {
+  const deadline = Date.now() + 3000
+  while (!await condition()) {
+    if (Date.now() > deadline) throw new Error("Timed out waiting for condition")
+    await Bun.sleep(5)
+  }
+}
+
 const base = RGBA.fromInts(224, 224, 224)
 const colors = new Proxy({}, { get: () => base })
+const diffText = {
+  added: RGBA.fromInts(0, 200, 0), removed: RGBA.fromInts(200, 0, 0),
+  hunkHeader: RGBA.fromInts(0, 0, 200), context: RGBA.fromInts(150, 150, 150),
+}
+const diffBackground = { added: RGBA.fromInts(0, 50, 0), removed: RGBA.fromInts(50, 0, 0) }
 const theme = {
   syntax: colors, markdown: colors, border: colors, background: { base: RGBA.fromInts(20, 20, 20) },
   text: { base, muted: base, feedback: { warning: colors, error: colors, info: colors, success: colors } },
-  hue: { accent: colors }, categorical: [colors], diff: { text: colors, background: colors },
+  hue: { accent: colors }, categorical: [colors], diff: { text: diffText, background: diffBackground },
 }
 
 async function setup(content: string, route: Route = { type: "home" }) {
-  const directory = await mkdtemp(join(tmpdir(), "md-viewer-"))
+  const directory = await mkdtemp(join(await realpath(tmpdir()), "md-viewer-"))
   cleanup.push(() => rm(directory, { recursive: true }))
   const write = (file: string, text: string) => writeFile(join(directory, file), text)
   await write("my file.md", content)
   let page!: Page
   let destination: Destination = route
-  const commands: KeymapCommand[] = []
+  const layers: KeymapLayer[] = []
   const blocks = new Map<string, MarkdownCodeBlockRenderer>()
   const select = mock(async () => "my file.md")
   const toast = mock((_input: { message: string }) => {})
@@ -53,7 +69,11 @@ async function setup(content: string, route: Route = { type: "home" }) {
       },
     },
     data: { session: { get: () => ({ location: { directory } }) } },
-    keymap: { layer: (factory: () => KeymapLayer) => commands.push(...factory().commands ?? []) },
+    keymap: { layer: (factory: () => KeymapLayer) => {
+      const layer = factory()
+      layers.push(layer)
+      if (getOwner()) onCleanup(() => layers.splice(layers.indexOf(layer), 1))
+    } },
     ui: {
       format: { path: (path: string) => path.slice(directory.length + 1) },
       toast: { show: toast },
@@ -68,23 +88,26 @@ async function setup(content: string, route: Route = { type: "home" }) {
   await plugin.setup(context)
 
   async function open(input?: string) {
-    await commands.find(c => c.slash?.name === "md" && c.slash.arguments)!.run(input)
+    await layers.flatMap(layer => layer.commands ?? []).find(c => c.slash?.name === "md" && c.slash.arguments)!.run(input)
     return renderViewer()
   }
   async function renderViewer() {
     if (destination.type !== "plugin") throw new Error("Viewer did not open")
     const data = destination.data
-    const firstCommand = commands.length
+    const firstLayer = layers.length
     const view = await testRender(() => {
       Object.assign(context, { renderer: useRenderer() })
       return page.render({ data })
     }, { width: 150, height: 15, kittyKeyboard: true })
     cleanup.push(() => view.dispose())
     await view.renderOnce()
-    const viewerCommands = commands.slice(firstCommand)
-    const bindings = viewerCommands.flatMap(c => c.bind ? c.bind.split(",") : [])
+    const enabled = (item: KeymapLayer | KeymapCommand) =>
+      typeof item.enabled === "function" ? item.enabled() : item.enabled !== false
+    const activeCommands = () => layers.slice(firstLayer).filter(enabled)
+      .flatMap(layer => layer.commands ?? []).filter(enabled)
+    const bindings = () => activeCommands().flatMap(c => c.bind ? c.bind.split(",") : [])
     async function key(bind: string) {
-      const command = viewerCommands.find(c => c.bind === bind)
+      const command = activeCommands().find(c => c.bind === bind)
       if (!command) throw new Error(`Missing binding: ${bind}`)
       await command.run()
       await view.renderOnce()
@@ -96,7 +119,21 @@ async function setup(content: string, route: Route = { type: "home" }) {
       if (y < 0) throw new Error(`Missing link: ${label}`)
       await view.mockMouse.click(rows[y].indexOf(label), y)
     }
-    return { ...view, bindings, key, click }
+    function style(text: string) {
+      const span = view.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes(text))
+      if (!span) throw new Error(`Missing text: ${text}`)
+      return { fg: span.fg.toInts(), bg: span.bg.toInts() }
+    }
+    async function waitForFrame(matches: (frame: string) => boolean) {
+      let frame = ""
+      await until(async () => {
+        await view.renderOnce()
+        frame = view.captureCharFrame()
+        return matches(frame)
+      })
+      return frame
+    }
+    return { ...view, bindings, key, click, style, waitForFrame }
   }
   async function message(target: string, language = "md-view") {
     const chat = await testRender(() => null, { width: 80, height: 10 })
@@ -166,7 +203,7 @@ test("clicking View opens the heading and q returns to chat", async () => {
   const chat = await app.message("my file.md#next-step")
   expect(chat.captureCharFrame()).toContain("[📖 View] my file.md#next-step")
   await chat.mockMouse.click(5, 0)
-  await chat.waitFor(() => app.current().type === "plugin")
+  await until(() => app.current().type === "plugin")
   const view = await app.renderViewer()
   await view.waitForFrame(frame => frame.includes("Destination"))
   await view.key("q")
@@ -181,7 +218,7 @@ test("Diff compares files on click, formats Markdown and shows the original patc
   expect(app.toast).not.toHaveBeenCalled()
   await app.write("new.md", "# After **two**\n")
   await chat.mockMouse.click(5, 0)
-  await chat.waitFor(() => app.current().type === "plugin")
+  await until(() => app.current().type === "plugin")
   const view = await app.renderViewer()
   const rendered = view.captureCharFrame()
   expect(rendered).toContain("Before one")
@@ -189,9 +226,27 @@ test("Diff compares files on click, formats Markdown and shows the original patc
   const raw = await view.key("d")
   expect(raw).toContain("-# Before **one**")
   expect(raw).toContain("+# After **two**")
+  expect(view.style("-# Before")).toEqual({ fg: diffText.removed.toInts(), bg: diffBackground.removed.toInts() })
+  expect(view.style("+# After")).toEqual({ fg: diffText.added.toInts(), bg: diffBackground.added.toInts() })
+  expect(view.style("@@").fg).toEqual(diffText.hunkHeader.toInts())
   expect(await view.key("d")).toContain("After two")
   await view.key("q")
   expect(app.current()).toEqual(route)
+})
+
+test("Raw patch colours removed lines that look like file headers", async () => {
+  const app = await setup("Intro\n\n-- signature\n")
+  await app.write("new.md", "Intro\n\n++ signature\n")
+  const chat = await app.message("file\nmy file.md\nnew.md", "md-diff")
+  await chat.mockMouse.click(5, 0)
+  await until(() => app.current().type === "plugin")
+  const view = await app.renderViewer()
+  await view.key("d")
+  expect(view.style("--- ").fg).toEqual(base.toInts())
+  expect(view.style("+++ ").fg).toEqual(base.toInts())
+  expect(view.style(" Intro").fg).toEqual(diffText.context.toInts())
+  expect(view.style("--- signature").fg).toEqual(diffText.removed.toInts())
+  expect(view.style("+++ signature").fg).toEqual(diffText.added.toInts())
 })
 
 test("formatted comparisons keep one table grid and show edited words in context", async () => {
@@ -200,7 +255,7 @@ test("formatted comparisons keep one table grid and show edited words in context
   await app.write("new.md", table + "| `replay` | Replay state |\n| `offset` | Next record |\n\nUse the **new** value.")
   const chat = await app.message("file\nmy file.md\nnew.md", "md-diff")
   await chat.mockMouse.click(5, 0)
-  await chat.waitFor(() => app.current().type === "plugin")
+  await until(() => app.current().type === "plugin")
   const view = await app.renderViewer()
   view.resize(90, 30)
   await view.renderOnce()
@@ -224,7 +279,7 @@ test("unchanged sections expand and collapse without hiding the changed heading"
   await app.write("new.md", `${filler}\n\n## Policy\n\nKeep two copies.`)
   const chat = await app.message("file\nmy file.md\nnew.md", "md-diff")
   await chat.mockMouse.click(5, 0)
-  await chat.waitFor(() => app.current().type === "plugin")
+  await until(() => app.current().type === "plugin")
   const view = await app.renderViewer()
   expect(view.captureCharFrame()).toContain("Policy")
   expect(view.captureCharFrame()).not.toContain("paragraph 0")
@@ -266,7 +321,7 @@ test("md-view reports missing files only after a click and stays in chat", async
   const chat = await app.message("missing.md")
   expect(app.toast).not.toHaveBeenCalled()
   await chat.mockMouse.click(8, 0)
-  await chat.waitFor(() => app.toast.mock.calls.length > 0)
+  await until(() => app.toast.mock.calls.length > 0)
   expect(app.toast.mock.calls[0]?.[0].message).toContain("missing.md")
   expect(app.current()).toEqual(route)
 })
@@ -275,7 +330,7 @@ test("md-view shows the document from the top when the heading is missing", asyn
   const app = await setup("# Introduction")
   const chat = await app.message("my file.md#absent")
   await chat.mockMouse.click(2, 0)
-  await chat.waitFor(() => app.current().type === "plugin")
+  await until(() => app.current().type === "plugin")
   const view = await app.renderViewer()
   expect(view.captureCharFrame()).toContain("Introduction")
   expect(app.toast.mock.calls[0]?.[0].message).toContain("#absent")
@@ -402,7 +457,7 @@ test("contents reports documents without headings", async () => {
 test("shows viewer shortcuts in the footer", async () => {
   const app = await setup("[Open](other.md)")
   const view = await app.open("my file.md")
-  expect(view.bindings.sort()).toEqual(["/", "down", "escape", "o", "pagedown", "pageup", "q", "t", "up"])
+  expect(view.bindings().sort()).toEqual(["/", "down", "escape", "o", "pagedown", "pageup", "q", "t", "up"])
   expect(view.captureCharFrame().trim().split("\n").at(-1)).toContain("↑/↓ scroll   PgUp/PgDn page   / width (80%)   t contents   o open   q/Esc close")
 })
 
@@ -532,9 +587,62 @@ test("navigates links in tables and keeps the document on broken links", async (
   await app.write("other.md", "# Another page")
   const view = await app.open("my file.md")
   await view.click("Missing")
-  await view.waitFor(() => app.toast.mock.calls.length > 0)
+  await until(() => app.toast.mock.calls.length > 0)
   expect(view.captureCharFrame()).toContain("Missing")
   expect(app.toast.mock.calls[0]?.[0].message).toContain("#absent")
+  await view.renderOnce()
   await view.click("Read")
   await view.waitForFrame(frame => frame.includes("Another page"))
+})
+
+async function commitFiles(directory: string) {
+  await exec("git", ["init", "-q"], { cwd: directory })
+  await exec("git", ["add", "."], { cwd: directory })
+  await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base"], { cwd: directory })
+}
+
+test("d opens the diff of a changed file and closing it keeps the reading position", async () => {
+  const app = await setup(`${filler}\n\nOld ending`)
+  await commitFiles(app.directory)
+  await app.write("my file.md", `${filler}\n\nNew ending`)
+  const view = await app.open("my file.md")
+  await view.waitForFrame(frame => frame.includes("d diff"))
+  const before = await view.key("pagedown")
+  await view.key("d")
+  const diff = await view.waitForFrame(frame => frame.includes("HEAD → working tree"))
+  expect(diff).toContain("Old New ending")
+  expect(await view.key("d")).toContain("+New ending")
+  expect(await view.key("q")).toBe(before)
+  expect(app.current().type).toBe("plugin")
+})
+
+test("the diff shortcut is hidden for unchanged, untracked and non-Git files", async () => {
+  const app = await setup("Committed")
+  const expectHidden = async (file: string) => {
+    const view = await app.open(file)
+    // Give the background Git check time to finish.
+    await Bun.sleep(200)
+    await view.renderOnce()
+    expect(view.captureCharFrame()).not.toContain("d diff")
+    expect(view.bindings()).not.toContain("d")
+    await view.dispose()
+  }
+  await expectHidden("my file.md")
+  await commitFiles(app.directory)
+  await app.write("untracked.md", "Untracked")
+  await expectHidden("my file.md")
+  await expectHidden("untracked.md")
+})
+
+test("the diff shortcut follows the current file after opening a link", async () => {
+  const app = await setup("[Open](other.md)")
+  await app.write("other.md", "# Other\n\n[Back](my%20file.md)")
+  await commitFiles(app.directory)
+  await app.write("other.md", "# Other edited\n\n[Back](my%20file.md)")
+  const view = await app.open("my file.md")
+  expect(view.bindings()).not.toContain("d")
+  await view.click("Open")
+  await view.waitForFrame(frame => frame.includes("Back") && frame.includes("d diff"))
+  await view.click("Back")
+  await view.waitForFrame(frame => frame.includes("Open") && !frame.includes("d diff"))
 })

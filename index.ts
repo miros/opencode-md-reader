@@ -6,28 +6,36 @@ export default Plugin.define({
     await ctx.session.hook("context", event => {
       event.system.push({
         type: "text",
-        text: `When referring to a local Markdown file in a reply, use a clickable md-view fenced code block.
-Put one unquoted path on its own line. Use a path relative to the session directory and keep spaces literal.
-For a specific heading, append its GitHub-style anchor. Omit the anchor for the whole file.
-Example for the Installation heading:
+        text: `# Markdown links
+
+The user's terminal turns the fenced blocks below into clickable links. Put each argument on its own line, exactly as written, without quotes or escaping. Use paths relative to the session directory, or absolute paths for files outside it. Do not use \`..\` in md-diff paths.
+
+## md-view: open a file
+
+Use it whenever you refer the user to a local Markdown file. Add a GitHub-style anchor to open a specific heading.
 
 \`\`\`md-view
 README.md#installation
 \`\`\`
 
-When referencing a Markdown comparison, use a clickable md-diff block. The viewer computes the diff on click.
-Put each argument on its own line. Keep spaces literal. Use session-relative Markdown paths in this project.
-For another repository, use the absolute Markdown path. Git resolves revisions in that file's repository.
-Do not include commands, flags, quotes, shell expressions, parent directories or patch text.
-For Git, put git, the path, then zero to two revisions (branch, tag, commit, HEAD or HEAD~N).
-No revisions compares HEAD to the working tree. One compares that revision to the working tree. Two compare those commits.
+## md-diff: compare versions
+
+Use it whenever you refer to changes in a Markdown file. After you edit tracked Markdown files, end the reply with one block per file. For a new untracked file, use md-view instead. The diff is computed on click, so do not paste patch text.
+
+Compare Git versions: \`git\`, the path, then up to two revisions (branch, tag, commit or HEAD~N).
+- No revision: HEAD to working tree
+- One revision: that revision to working tree
+- Two revisions: first to second
+
 \`\`\`md-diff
 git
 README.md
 main
 HEAD
 \`\`\`
-For two local files, put file, the old path, then the new path:
+
+Compare two local files: \`file\`, the old path, then the new path.
+
 \`\`\`md-diff
 file
 docs/before.md

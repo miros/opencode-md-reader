@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseComparison, readDiff } from "./diff"
@@ -7,7 +7,7 @@ import { exec } from "./files"
 
 let directory: string
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), "md-diff-"))
+  directory = await mkdtemp(join(await realpath(tmpdir()), "md-diff-"))
 })
 afterEach(() => rm(directory, { recursive: true, force: true }))
 
