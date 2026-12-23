@@ -53,7 +53,9 @@ docs/old guide.md
 docs/new guide.md
 ```
 
-Use one argument per line. Use session-relative paths with literal spaces. Use branch names, tags, commit IDs, or ancestors such as `HEAD~1`. The plugin rejects options, shell expressions, absolute paths, parent traversal, and extra arguments. It checks local files for symbolic links and runs commands without a shell.
+Use one argument per line and keep spaces literal. Relative paths start in the session directory. For another repository, use an absolute path such as `/home/user/project/docs/guide.md`. Git resolves revisions in the repository containing that file. File comparisons can mix relative and absolute paths.
+
+Use branch names, tags, commit IDs, or ancestors such as `HEAD~1`. The plugin rejects options, shell expressions, parent traversal, and extra arguments. It checks local files for symbolic links and runs commands without a shell.
 
 The viewer groups added and removed lines and renders each group as Markdown. Tables and code fences can span group boundaries. Press `d` to inspect the raw patch. Use the arrow keys or Page Up and Page Down to scroll. Press `q` or `Esc` to return to chat.
 
